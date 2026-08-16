@@ -1,10 +1,16 @@
 'use client';
 
+import { useRef } from 'react';
+
 import type { JalaliDate, JalaliRange } from '../core/types';
+import { todayJalali } from '../core/calendar';
 import type { CommitMode, EnrichedDayCell } from '../react/useJalaliCalendar';
 import { useJalaliCalendar } from '../react/useJalaliCalendar';
 import type { HolidayConfig } from '../holidays/types';
 import type { DayEvent } from '../events/types';
+import type { AnyJalaliDatePickerPlugin, PluginLayout } from '../plugins/types';
+import { usePlugins } from '../plugins/usePlugins';
+import { PluginTabs } from '../plugins/PluginTabs';
 import type { DayClickInfo } from './dayClick';
 import { cn } from '../utils/cn';
 import { CalendarFooter } from './CalendarFooter';
@@ -16,8 +22,20 @@ import styles from './JalaliDatePicker.module.css';
 
 export type { DayClickInfo };
 
-interface CommonProps {
+interface CommonProps<TExtra extends object> {
   className?: string;
+  /**
+   * Add-ons that render into the picker's slots and/or extend the emitted
+   * value. Whatever `extendValue` returns is merged into `onChange` /
+   * `onConfirm` — and shows up in their types.
+   *
+   * Hoist or memoize the array: a new identity re-renders the slots.
+   */
+  plugins?: readonly AnyJalaliDatePickerPlugin<TExtra>[];
+  /** How plugins are arranged. See {@link PluginLayout}. Default `'inline'`. */
+  pluginLayout?: PluginLayout;
+  /** The tab/step label for the calendar under `'tabs'`/`'steps'`. Default «تاریخ». */
+  calendarTitle?: string;
   /** Render the footer (امروز / لغو / تأیید). Default `true`. */
   showFooter?: boolean;
   /** Render the "امروز" shortcut inside the footer. Default `true`. */
@@ -61,23 +79,39 @@ interface CommonProps {
   mode?: CommitMode;
 }
 
-interface SingleModeProps extends CommonProps {
+interface SingleModeProps<TExtra extends object> extends CommonProps<TExtra> {
   selectionMode?: 'single';
   value?: JalaliDate | null;
   defaultValue?: JalaliDate | null;
-  onChange?: (value: JalaliDate) => void;
-  onConfirm?: (value: JalaliDate | null) => void;
+  onChange?: (value: JalaliDate & TExtra) => void;
+  onConfirm?: (value: (JalaliDate & TExtra) | null) => void;
 }
 
-interface RangeModeProps extends CommonProps {
+interface RangeModeProps<TExtra extends object> extends CommonProps<TExtra> {
   selectionMode: 'range';
   value?: JalaliRange | null;
   defaultValue?: JalaliRange | null;
-  onChange?: (value: JalaliRange) => void;
-  onConfirm?: (value: JalaliRange | null) => void;
+  onChange?: (value: JalaliRange & TExtra) => void;
+  onConfirm?: (value: (JalaliRange & TExtra) | null) => void;
 }
 
-export type JalaliDatePickerProps = SingleModeProps | RangeModeProps;
+/**
+ * @typeParam TExtra - Inferred from `plugins`: the fields they merge into the
+ *   emitted value. With no plugins it is `object`, so `JalaliDate & TExtra` is
+ *   just `JalaliDate` and every existing call site keeps its old types.
+ */
+export type JalaliDatePickerProps<TExtra extends object = object> =
+  | SingleModeProps<TExtra>
+  | RangeModeProps<TExtra>;
+
+/**
+ * Whether this click closes a range. Read against the selection as it stood
+ * *before* the click, which React has not applied yet.
+ */
+function completesRange(selected: JalaliDate | JalaliRange | null): boolean {
+  if (!selected || !('start' in selected)) return false;
+  return selected.end == null;
+}
 
 /**
  * Inline Jalali calendar (single date or range). Self-contained and RTL by
@@ -85,22 +119,38 @@ export type JalaliDatePickerProps = SingleModeProps | RangeModeProps;
  * direction). Pair it with any popover/dialog/sheet to make a field — the
  * calendar itself takes no opinion on how it is presented.
  */
-export function JalaliDatePicker(props: JalaliDatePickerProps) {
+export function JalaliDatePicker<TExtra extends object = object>(
+  props: JalaliDatePickerProps<TExtra>,
+) {
   const {
     className,
     showFooter = true,
     showToday = true,
     maxBadgesPerDay = 3,
     tintWeekends = true,
+    plugins,
+    pluginLayout = 'inline',
+    calendarTitle,
   } = props;
+
+  // Declared before the hook so `onChange` can fold plugin contributions in,
+  // assigned once the host exists. A ref, so no render-ordering games.
+  const extendRef = useRef<
+    <T extends JalaliDate | JalaliRange>(value: T | null) => (T & TExtra) | null
+  >((value) => value as never);
 
   const cal = useJalaliCalendar({
     selectionMode: props.selectionMode,
     value: props.value,
     defaultValue: props.defaultValue,
-    onChange: props.onChange as
-      | ((value: JalaliDate | JalaliRange) => void)
-      | undefined,
+    onChange: ((value: JalaliDate | JalaliRange) => {
+      const extended = extendRef.current(value);
+      if (extended) {
+        (props.onChange as ((v: typeof extended) => void) | undefined)?.(
+          extended,
+        );
+      }
+    }) as ((value: JalaliDate | JalaliRange) => void) | undefined,
     minDate: props.minDate,
     maxDate: props.maxDate,
     disabledDate: props.disabledDate,
@@ -110,8 +160,52 @@ export function JalaliDatePicker(props: JalaliDatePickerProps) {
     mode: props.mode,
   });
 
+  const handleConfirm = () => {
+    const result = cal.confirm();
+    const extended = extendRef.current(result);
+    if (props.selectionMode === 'range') {
+      props.onConfirm?.((extended as (JalaliRange & TExtra) | null) ?? null);
+    } else {
+      props.onConfirm?.((extended as (JalaliDate & TExtra) | null) ?? null);
+    }
+  };
+
+  const handleCancel = () => {
+    cal.reset();
+    props.onCancel?.();
+  };
+
+  const pluginHost = usePlugins<TExtra>({
+    plugins,
+    layout: pluginLayout,
+    calendarTitle,
+    selection: cal.selected,
+    selectionMode: cal.selectionMode,
+    view: cal.view,
+    today: props.today !== undefined ? props.today : todayJalali(),
+    mode: props.mode ?? 'confirm',
+    confirm: handleConfirm,
+    cancel: handleCancel,
+    // Instant mode has no تأیید to wait for, so a plugin state change has to
+    // push the newly extended value out itself.
+    onInstantChange: () => {
+      const extended = pluginHost.extend(cal.selected);
+      if (extended) {
+        (props.onChange as ((v: typeof extended) => void) | undefined)?.(
+          extended,
+        );
+      }
+    },
+  });
+  extendRef.current = pluginHost.extend;
+
   const handleDaySelect = (cell: EnrichedDayCell) => {
     cal.selectDay(cell);
+    // In range mode wait for the *end*: leaving after the first click would
+    // strand a half-picked range on a panel that cannot finish it.
+    const completesSelection =
+      props.selectionMode === 'range' ? completesRange(cal.selected) : true;
+    if (completesSelection && !cell.isDisabled) pluginHost.notifyDatePicked();
     props.onDayClick?.({
       date: cell.date,
       events: cell.events,
@@ -125,50 +219,66 @@ export function JalaliDatePicker(props: JalaliDatePickerProps) {
     });
   };
 
-  const handleConfirm = () => {
-    const result = cal.confirm();
-    if (props.selectionMode === 'range') {
-      props.onConfirm?.((result as JalaliRange | null) ?? null);
-    } else {
-      props.onConfirm?.((result as JalaliDate | null) ?? null);
-    }
-  };
-
-  const handleCancel = () => {
-    cal.reset();
-    props.onCancel?.();
-  };
-
   return (
     <div dir="rtl" lang="fa" className={cn(styles.root, className)}>
-      <CalendarHeader cal={cal} />
+      {pluginHost.renderSlot('header')}
 
-      {cal.view === 'day' && (
-        <DayGrid
-          weeks={cal.weeks}
-          weekdayLabels={cal.weekdayLabels}
-          maxBadgesPerDay={maxBadgesPerDay}
-          weekends={cal.weekends}
-          tintWeekends={tintWeekends}
-          onSelect={handleDaySelect}
-          onHover={cal.selectionMode === 'range' ? cal.hoverDay : undefined}
-        />
+      {pluginHost.isPaged && (
+        <PluginTabs panels={pluginHost.panels} layout={pluginLayout} />
       )}
-      {cal.view === 'month' && (
-        <MonthView options={cal.monthOptions} onSelect={cal.selectMonth} />
+
+      {/* Under tabs/steps the calendar is one panel among several. */}
+      {pluginHost.isCalendarActive && (
+        <>
+          <CalendarHeader cal={cal} />
+
+          {cal.view === 'day' && (
+            <DayGrid
+              weeks={cal.weeks}
+              weekdayLabels={cal.weekdayLabels}
+              maxBadgesPerDay={maxBadgesPerDay}
+              weekends={cal.weekends}
+              tintWeekends={tintWeekends}
+              onSelect={handleDaySelect}
+              onHover={cal.selectionMode === 'range' ? cal.hoverDay : undefined}
+            />
+          )}
+          {cal.view === 'month' && (
+            <MonthView options={cal.monthOptions} onSelect={cal.selectMonth} />
+          )}
+          {cal.view === 'year' && (
+            <YearView options={cal.yearOptions} onSelect={cal.selectYear} />
+          )}
+        </>
       )}
-      {cal.view === 'year' && (
-        <YearView options={cal.yearOptions} onSelect={cal.selectYear} />
-      )}
+
+      {pluginHost.renderActivePanel()}
+
+      {pluginHost.renderSlot('panel')}
 
       {showFooter && (
         <CalendarFooter
-          showToday={showToday}
+          // «امروز» would jump a grid the user cannot see.
+          showToday={showToday && pluginHost.isCalendarActive}
           onToday={cal.goToToday}
           onConfirm={handleConfirm}
           onCancel={handleCancel}
+          // Steps: بعدی until the last panel, قبلی once past the first.
+          onNext={
+            pluginLayout === 'steps' && pluginHost.hasNextPanel
+              ? pluginHost.goNext
+              : undefined
+          }
+          onBack={
+            pluginLayout === 'steps' && pluginHost.canGoBack
+              ? pluginHost.goBack
+              : undefined
+          }
+          canGoNext={pluginHost.canGoNext}
         />
       )}
+
+      {pluginHost.renderSlot('footer')}
     </div>
   );
 }

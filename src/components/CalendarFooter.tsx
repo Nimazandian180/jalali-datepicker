@@ -8,6 +8,12 @@ interface CalendarFooterProps {
   onToday: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** `'steps'` only: offers «بعدی» instead of «تأیید». */
+  onNext?: () => void;
+  /** `'steps'` only. When set, «قبلی» replaces «لغو». */
+  onBack?: () => void;
+  /** Greys out «بعدی» until the current step has what it needs (a date). */
+  canGoNext?: boolean;
 }
 
 export function CalendarFooter({
@@ -15,11 +21,14 @@ export function CalendarFooter({
   onToday,
   onConfirm,
   onCancel,
+  onNext,
+  onBack,
+  canGoNext = true,
 }: CalendarFooterProps) {
   return (
     <div className={styles.footer}>
-      {/* Under dir="rtl": امروز sits on the right; لغو + تأیید group on the left
-          (لغو precedes تأیید in the DOM, so تأیید lands furthest left). */}
+      {/* Under dir="rtl" امروز sits right; the pair on the left is ordered so
+          the primary action lands furthest left. */}
       {showToday && (
         <button
           type="button"
@@ -30,20 +39,44 @@ export function CalendarFooter({
         </button>
       )}
       <span className={styles.footerGrow} />
-      <button
-        type="button"
-        className={cn(styles.button, styles.buttonGhost)}
-        onClick={onCancel}
-      >
-        لغو
-      </button>
-      <button
-        type="button"
-        className={cn(styles.button, styles.buttonPrimary)}
-        onClick={onConfirm}
-      >
-        تأیید
-      </button>
+
+      {/* Past the first step the useful escape is "go back", not "cancel". */}
+      {onBack ? (
+        <button
+          type="button"
+          className={cn(styles.button, styles.buttonGhost)}
+          onClick={onBack}
+        >
+          قبلی
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={cn(styles.button, styles.buttonGhost)}
+          onClick={onCancel}
+        >
+          لغو
+        </button>
+      )}
+
+      {onNext ? (
+        <button
+          type="button"
+          className={cn(styles.button, styles.buttonPrimary)}
+          disabled={!canGoNext}
+          onClick={onNext}
+        >
+          بعدی
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={cn(styles.button, styles.buttonPrimary)}
+          onClick={onConfirm}
+        >
+          تأیید
+        </button>
+      )}
     </div>
   );
 }

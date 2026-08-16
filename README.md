@@ -16,6 +16,7 @@ A self-contained, **RTL-first Persian (Jalali / Khorshidi) date picker** for Rea
 - 🏖️ **Injectable holidays / days-off** — recurring, one-off, and date-**range** rules, with categories (ships a default Iran config)
 - 🔤 **Jalali parsing & day math** — `parseJalali`, `addDays`, `diffDays`, `eachDayOfInterval`
 - 🔵 **Per-day event badges** — stylable dots under any day, plus an `onDayClick` that hands you that day's events
+- 🔌 **Plugin API** — add-ons render into the card and extend the emitted value (see [`jalali-timepicker`](https://www.npmjs.com/package/@aliasadollahi/jalali-timepicker))
 - 🎨 Themeable purely through **CSS variables** — no Tailwind, no design-system coupling
 - ⌨️ Keyboard navigation, header drill-down (day → month → year), an "امروز" shortcut
 - 🧮 Correct leap years & month lengths via the dayjs Jalali engine
@@ -41,14 +42,15 @@ toolkit. That focus is the trade-off to weigh below.
 | Theming                        |    ✅ CSS variables     |             CSS classes              | `accentColor` prop |         color props / CSS          |
 | No UI-framework dependency     |           ✅            |         needs popper helper          |   styled output    |             CSS bundle             |
 | First-party TypeScript types   |           ✅            |                  ✅                  |         ✅         |        community (`@types`)        |
-| Built-in time picker           |           ❌            |              via plugin              |         ✅         |                 ❌                 |
+| Time picker                    |      ✅ via plugin      |              via plugin              |         ✅         |                 ❌                 |
 | Other calendars                |     ❌ Jalali-only      | ✅ Gregorian/Arabic/Indian + plugins |     Gregorian      |             Gregorian              |
 | Actively maintained            |           ✅            |              ✅ (2024)               |       ~2023        |      ❌ (last release ~2019)       |
 
-**Reach for an alternative when** you need several calendar systems or a plugin
-ecosystem ([react-multi-date-picker]), or a time picker baked into the same
-component ([zaman]). If you want a small, themeable, RTL-first Jalali calendar
-with first-class holiday support and a headless option, this library is the tighter fit.
+**Reach for an alternative when** you need several calendar systems
+([react-multi-date-picker]), or a time picker baked into the same component
+rather than installed alongside it ([zaman]). If you want a small, themeable,
+RTL-first Jalali calendar with first-class holiday support and a headless
+option, this library is the tighter fit.
 
 [react-multi-date-picker]: https://github.com/shahabyazdi/react-multi-date-picker
 [zaman]: https://github.com/rzkhosroshahi/zaman
@@ -419,6 +421,86 @@ weekends are _painted_ with `--jdp-off-fg` is a separate, styling decision:
 
 Holidays stay tinted either way, so a holiday and a plain weekend become
 visually distinguishable — which `isOff` alone cannot express.
+
+## Plugins
+
+The picker accepts add-ons through a small, generic contract. A plugin can
+render into one of the card's slots, extend the value the picker emits, or both
+— and the picker knows nothing about what any particular plugin does.
+
+The first one is a **time picker**, which turns this into a date _and_ time
+picker:
+
+```bash
+npm i @aliasadollahi/jalali-timepicker
+```
+
+```tsx
+import { JalaliDatePicker } from '@aliasadollahi/jalali-datepicker';
+import { timePlugin } from '@aliasadollahi/jalali-timepicker/plugin';
+import '@aliasadollahi/jalali-datepicker/styles.css';
+import '@aliasadollahi/jalali-timepicker/styles.css';
+
+// Hoist or memoize — a new array identity every render re-renders the slot.
+const plugins = [timePlugin({ format: '24h', minuteInterval: 15 })];
+
+<JalaliDatePicker
+  plugins={plugins}
+  onConfirm={(value) => {
+    // { year, month, day, hour, minute, second } — inferred, not cast
+  }}
+/>;
+```
+
+The time picker is a **separate, optional package**: this one does not depend on
+it, and never will. Install it only if you want a clock.
+
+### Writing a plugin
+
+A plugin is a plain object — no class, no registration, and no need to import
+this package at runtime:
+
+```tsx
+import type { JalaliDatePickerPlugin } from '@aliasadollahi/jalali-datepicker';
+
+const notePlugin: JalaliDatePickerPlugin<string, { note: string }> = {
+  name: 'note',
+  slot: 'panel', // 'header' | 'panel' | 'footer' — default 'panel'
+  initialState: '',
+  render: (ctx) => (
+    <input
+      value={ctx.state}
+      placeholder="یادداشت"
+      disabled={ctx.isEmpty}
+      onChange={(e) => ctx.setState(e.target.value)}
+    />
+  ),
+  extendValue: (date, note) => ({ note }),
+};
+
+<JalaliDatePicker plugins={[notePlugin]} onConfirm={(v) => v?.note} />;
+```
+
+| Field          | Purpose                                                                                       |
+| -------------- | --------------------------------------------------------------------------------------------- |
+| `name`         | Stable id. The picker stores the plugin's state under it — so two plugins must not share one. |
+| `slot`         | Where `render()` output goes. Default `'panel'`.                                              |
+| `initialState` | Starting state, or a function for lazy init.                                                  |
+| `render`       | Draw the UI. Omit for a plugin that only transforms the value.                                |
+| `extendValue`  | Merge extra fields into the emitted value. Never called with a null selection.                |
+
+The picker owns plugin state (keyed by `name`), so a plugin stays a plain object
+and its state survives re-renders and view switches. `render` receives a context
+with `state`, `setState`, the staged `selection`, `selectionMode`, `view`,
+`today`, `mode`, `isEmpty`, and `confirm()` / `cancel()` to drive the picker.
+
+`extendValue` results are merged in plugin order — a later plugin wins a shared
+key — and the merged shape flows into the **types** of `onChange` / `onConfirm`,
+so `value.hour` typechecks with no cast. With no plugins, every existing call
+site keeps exactly its old types.
+
+In `'instant'` mode a plugin changing its state re-emits `onChange` with the
+newly extended value, since there is no تأیید to wait for.
 
 ## Theming (CSS variables)
 

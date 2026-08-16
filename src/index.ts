@@ -11,6 +11,15 @@ export { JalaliDatePicker } from './components/JalaliDatePicker';
 export type { JalaliDatePickerProps } from './components/JalaliDatePicker';
 export type { DayClickInfo } from './components/dayClick';
 
+// ----- Plugin contract (time pickers, timezone selectors, quick ranges…) -----
+export type {
+  JalaliDatePickerPlugin,
+  AnyJalaliDatePickerPlugin,
+  PluginContext,
+  PluginSlot,
+  PluginLayout,
+} from './plugins/types';
+
 // ----- Presentational month grid (read-only calendars) -----
 export { JalaliMonthGrid } from './components/JalaliMonthGrid';
 export type { JalaliMonthGridProps } from './components/JalaliMonthGrid';
